@@ -160,6 +160,8 @@ let DB;
 try{ DB = JSON.parse(localStorage.getItem(KEY))||{} }catch(e){ DB={} }
 DB.progress = DB.progress||{};
 DB.wrong = DB.wrong||{};
+DB.ans = DB.ans||{};
+DB.pos = DB.pos||{};
 DB.set = Object.assign({removeAfter:2}, DB.set||{});
 DB.set.exam = Object.assign({
   counts:{"单选题":10,"多选题":5,"判断题":10,"填空题":0,"简答题":0},
@@ -207,6 +209,17 @@ function record(q, ok){
     const w=DB.wrong[q.id]; w.streak=(w.streak||0)+1;
     if(w.streak>=DB.set.removeAfter){ delete DB.wrong[q.id]; toast("答对 "+DB.set.removeAfter+" 次，已移出错题本"); }
   }
+  save();
+}
+// 保存单题作答状态（选项/填空/对错），退出后仍可还原
+function saveAns(q, st){
+  DB.ans[q.id]={sel:(st.sel||[]).slice(),text:st.text||"",submitted:!!st.submitted,ok:st.ok};
+  save();
+}
+// 保存当前练习位置（按 题型+来源 区分）
+function savePos(ss){
+  if(!ss) return;
+  DB.pos[ss.source+":"+ss.type]=ss.ids[ss.idx];
   save();
 }
 
@@ -281,14 +294,24 @@ function viewTypes(){
 /* ================= 开始练习 ================= */
 function startPractice(type, ids, mode, source){
   if(!ids.length){ toast("该分类下没有题目"); return }
-  S.session={type, ids, mode, source, idx:0, ans:{}, showList:false};
+  // 续答：回到上一次所在的题目
+  const last=DB.pos[source+":"+type];
+  let idx=last==null?0:ids.indexOf(+last);
+  if(idx<0) idx=0;
+  S.session={type, ids, mode, source, idx, ans:{}, showList:false};
   go({name:"practice"});
 }
 
 /* ================= 练习/答题视图 ================= */
 function viewPractice(){
   const ss=S.session, q=BY_ID[ss.ids[ss.idx]];
-  const st = ss.ans[q.id] || (ss.ans[q.id]={sel:[],text:"",submitted:false,ok:null,self:null});
+  let st=ss.ans[q.id];
+  if(!st){
+    const sv=DB.ans[q.id];
+    st=sv?{sel:(sv.sel||[]).slice(),text:sv.text||"",submitted:!!sv.submitted,ok:sv.ok,self:null}
+        :{sel:[],text:"",submitted:false,ok:null,self:null};
+    ss.ans[q.id]=st;
+  }
   const total=ss.ids.length, cur=ss.idx+1;
   const recite = ss.mode==="recite";
   const showAns = recite || st.submitted;
@@ -569,7 +592,8 @@ document.addEventListener("click", e=>{
     const t=el.dataset.t;
     if(!confirm(`确定清空「${t}」的答题记录并重新开始吗？\n（错题本不受影响）`)) return;
     let cnt=0;
-    Q.forEach(q=>{ if(q.type===t&&DB.progress[q.id]){ delete DB.progress[q.id]; cnt++ } });
+    Q.forEach(q=>{ if(q.type===t){ if(DB.progress[q.id]) cnt++; delete DB.progress[q.id]; delete DB.ans[q.id]; } });
+    delete DB.pos["order:"+t]; delete DB.pos[t];
     save(); render(); toast(`已重置 ${cnt} 题，可重新练习`); return;
   }
   if(act==="pickType"){ S.sheet={kind:"mode",type:el.dataset.t}; render(); return }
@@ -589,6 +613,7 @@ document.addEventListener("click", e=>{
       st.sel=[k];
       const ok=judge(q,st.sel); st.submitted=true; st.ok=ok; record(q,ok); // 单选/判断：点选即判
     }
+    saveAns(q,st); savePos(ss);
     render(); return;
   }
   if(act==="submit"){
@@ -600,12 +625,13 @@ document.addEventListener("click", e=>{
     }else{
       const ok=judgeText(q,st.text); st.submitted=true; st.ok=ok; record(q,ok);
     }
+    saveAns(q,st); savePos(ss);
     render(); return;
   }
-  if(act==="prev"){ if(ss&&ss.idx>0){ ss.idx--; render() } return }
-  if(act==="next"){ if(ss&&ss.idx<ss.ids.length-1){ ss.idx++; render() } return }
+  if(act==="prev"){ if(ss&&ss.idx>0){ ss.idx--; savePos(ss); render() } return }
+  if(act==="next"){ if(ss&&ss.idx<ss.ids.length-1){ ss.idx++; savePos(ss); render() } return }
   if(act==="toggleList"){ ss.showList=!ss.showList; render(); return }
-  if(act==="jump"){ ss.idx=+el.dataset.i; render(); return }
+  if(act==="jump"){ ss.idx=+el.dataset.i; savePos(ss); render(); return }
   if(act==="toggleWrongFirst"){ DB.set.exam.wrongFirst=!DB.set.exam.wrongFirst; save(); render(); return }
   if(act==="startExam"){
     const cfg=DB.set.exam;
@@ -688,8 +714,8 @@ document.addEventListener("keydown", e=>{
   const r=S.route;
   if(r.name==="practice"&&S.session){
     const ss=S.session;
-    if(e.key==="ArrowLeft"&&ss.idx>0){ ss.idx--; e.preventDefault(); render() }
-    if(e.key==="ArrowRight"&&ss.idx<ss.ids.length-1){ ss.idx++; e.preventDefault(); render() }
+    if(e.key==="ArrowLeft"&&ss.idx>0){ ss.idx--; savePos(ss); e.preventDefault(); render() }
+    if(e.key==="ArrowRight"&&ss.idx<ss.ids.length-1){ ss.idx++; savePos(ss); e.preventDefault(); render() }
   }else if(r.name==="exam"&&S.exam){
     const ex=S.exam;
     if(e.key==="ArrowLeft"&&ex.idx>0){ ex.idx--; e.preventDefault(); render() }
